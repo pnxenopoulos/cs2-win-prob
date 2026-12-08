@@ -14,7 +14,7 @@ from cs_win_prob.data_preparation import (
     sha256_file,
 )
 from cs_win_prob.dataset import DATASET_FILENAME, split_counts
-from cs_win_prob.kumo import TARGET
+from cs_win_prob.kumo import TARGET, WINNER_TARGET
 
 DATASET_MANIFEST = "dataset-manifest.json"
 MODEL_MANIFEST = "model-manifest.json"
@@ -95,14 +95,27 @@ def model_manifest(
     dataset_path: Path,
     dataset_tag: str,
     model_tag: str,
-    training_commit: str,
-    target: str,
+    training_commit: str | None,
+    target: str | None = None,
+    *,
+    allowed_names: tuple[str, ...] = ("kumo-round-end",),
 ) -> dict[str, object]:
-    """Validate the released dataset before fitting a named Kumo model version."""
-    version = _version(model_tag, "model/kumo-round-end")
-    if target != TARGET:
-        raise ValueError(f"model/kumo-round-end requires the {TARGET} target")
-    if not re.fullmatch(r"[0-9a-f]{40}", training_commit):
+    """Verify the model recipe and released snapshot keys before training."""
+    targets = {
+        "kumo-round-end": TARGET,
+        "catboost-round-win": WINNER_TARGET,
+        "catboost-round-end": TARGET,
+    }
+    parts = model_tag.split("/")
+    if len(parts) != 3 or parts[1] not in allowed_names or parts[1] not in targets:
+        raise ValueError(f"expected a model release tag for {', '.join(allowed_names)}")
+    model_name = parts[1]
+    version = _version(model_tag, f"model/{model_name}")
+    if target is not None and targets[model_name] != target:
+        raise ValueError(f"unsupported model name and target: {model_name}, {target}")
+    if training_commit is not None and not re.fullmatch(
+        r"[0-9a-f]{40}", training_commit
+    ):
         raise ValueError("training commit must be a full Git commit SHA")
     dataset = dataset_manifest(dataset_path, dataset_tag)
     released = json.loads(
@@ -114,10 +127,10 @@ def model_manifest(
         )
     return {
         "schema_version": 1,
-        "name": "kumo-round-end",
+        "name": model_name,
         "version": version,
         "tag": model_tag,
-        "target": target,
+        "target": targets[model_name],
         "training_commit": training_commit,
         "dataset": dataset,
     }

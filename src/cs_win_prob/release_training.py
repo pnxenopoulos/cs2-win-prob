@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 from argparse import ArgumentParser
+from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -35,9 +35,6 @@ from cs_win_prob.release_metadata import (
     write_manifest,
 )
 
-if TYPE_CHECKING:
-    from sdm.models import KumoTabular
-
 _WINNER_BY_REASON = {
     "bomb_defusal": "CT",
     "ct_eliminated": "T",
@@ -47,8 +44,17 @@ _WINNER_BY_REASON = {
 }
 
 
-def _evaluate(
-    model: KumoTabular,
+def with_round_winner(dataset: pl.LazyFrame) -> pl.LazyFrame:
+    """Derive the binary target from the five documented release outcomes."""
+    return dataset.with_columns(
+        pl.col(TARGET)
+        .replace_strict(_WINNER_BY_REASON, return_dtype=pl.String)
+        .alias(WINNER_TARGET)
+    )
+
+
+def evaluate_probabilities(
+    predict: Callable[[pl.DataFrame], pl.DataFrame],
     test: pl.LazyFrame,
     feature_columns: tuple[str, ...],
     target: str,
@@ -63,11 +69,11 @@ def _evaluate(
         actual = batch[target]
         if set(actual.unique()) - set(classes):
             raise ValueError(f"test split contains an invalid {target}")
-        probabilities = predict_probabilities(model, batch)
+        probabilities = predict(batch.select(feature_columns))
         if probabilities.height != batch.height or set(probabilities.columns) - set(
             classes
         ):
-            raise ValueError("Kumo returned an unexpected probability table")
+            raise ValueError("model returned an unexpected probability table")
         # A class absent from the training context has zero predicted probability.
         scored = probabilities.select(
             pl.col(name).cast(pl.Float64)
@@ -135,11 +141,7 @@ def fit_release(
             TARGET,
         )
     if target == WINNER_TARGET:
-        dataset = dataset.with_columns(
-            pl.col(TARGET)
-            .replace_strict(_WINNER_BY_REASON, return_dtype=pl.String)
-            .alias(WINNER_TARGET)
-        )
+        dataset = with_round_winner(dataset)
     feature_columns = available_feature_columns(dataset.collect_schema().names())
     counts = split_counts(dataset)
     context = sample_context_rows(
@@ -163,8 +165,11 @@ def fit_release(
         f"Evaluating {counts['test']['rows']} rows from {counts['test']['demos']} held-out demos",
         flush=True,
     )
-    evaluation = _evaluate(
-        model, dataset.filter(pl.col("split") == "test"), feature_columns, target
+    evaluation = evaluate_probabilities(
+        lambda batch: predict_probabilities(model, batch),
+        dataset.filter(pl.col("split") == "test"),
+        feature_columns,
+        target,
     )
     report: dict[str, object] = {
         "dataset_sha256": sha256_file(dataset_path),

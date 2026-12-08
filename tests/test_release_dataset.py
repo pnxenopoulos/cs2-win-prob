@@ -12,6 +12,7 @@ from cs_win_prob import release_training
 from cs_win_prob.data_preparation import (
     BASE_FEATURE_COLUMNS,
     FEATURE_COLUMNS,
+    ROUND_END_REASONS,
     demo_metadata,
 )
 from cs_win_prob.dataset import export_dataset
@@ -169,3 +170,77 @@ def test_versioned_model_requires_the_released_snapshot_data(
     pl.concat([states, states.head(1)]).write_parquet(path)
     with pytest.raises(ValueError, match="unique .* key"):
         dataset_manifest(path, tag)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "target"),
+    [
+        ("catboost-round-win", "round_winner"),
+        ("catboost-round-end", "round_end_reason"),
+    ],
+)
+def test_catboost_release_scores_only_held_out_demos(
+    tmp_path: Path, model_name: str, target: str
+) -> None:
+    import json
+
+    catboost = pytest.importorskip("catboost")
+    from cs_win_prob.catboost_training import fit_catboost_release, numeric_inputs
+
+    for number in range(5):
+        _write_demo_states(tmp_path, number, include_tick=True)
+    path = tmp_path / "cs2-round-states.parquet"
+    export_dataset(tmp_path, path)
+    dataset = pl.read_parquet(path).with_columns(
+        pl.when(pl.col("split") == "test")
+        .then(pl.lit("unseen"))
+        .otherwise(pl.lit("de_mirage"))
+        .alias("map"),
+        pl.int_range(pl.len())
+        .over("split")
+        .mod(5)
+        .replace_strict(dict(enumerate(sorted(ROUND_END_REASONS))))
+        .alias("round_end_reason"),
+    )
+    dataset.write_parquet(path)
+    tag = "data/tabular/v1.0.0"
+    write_manifest(path.with_name(DATASET_MANIFEST), dataset_manifest(path, tag))
+    output = tmp_path / "model"
+    model_tag = f"model/{model_name}/v1.0.0"
+    report = fit_catboost_release(path, output, dataset_tag=tag, model_tag=model_tag)
+    manifest = json.loads((output / "model-manifest.json").read_text())
+    assert report["tree_count"] == 256
+    assert report["test"]["rows"] == 2
+    assert manifest["dataset"]["split"]["test"] == {"rows": 2, "demos": 1}
+    assert manifest["target"] == report["target"] == target
+    assert manifest["name"] == model_name
+    spec = json.loads((output / "features.json").read_text())
+    assert spec["categories"]["map"] == ["de_mirage"]
+    test = dataset.filter(split="test")
+    inputs = numeric_inputs(test, tuple(spec["features"]), spec["categories"])
+    assert inputs.columns == spec["input_columns"]
+    assert inputs["map=de_mirage"].sum() == 0
+    assert "round_end_reason" not in inputs.columns
+    assert "round_winner" not in inputs.columns
+    model = catboost.CatBoostClassifier().load_model(str(output / "model.cbm"))
+    probabilities = model.predict_proba(inputs.to_numpy())
+    actual = release_training.with_round_winner(test.lazy()).collect()[target]
+    binary = target == "round_winner"
+    classes = ["T", "CT"] if binary else sorted(ROUND_END_REASONS)
+    assert list(model.classes_) == spec["classes"] == classes
+    if binary:
+        assert spec["positive_class"] == "CT"
+    else:
+        assert spec["output_transform"] == "softmax"
+        assert "positive_class" not in spec
+    assert probabilities.shape == (len(actual), len(classes))
+    assert probabilities.sum(axis=1) == pytest.approx([1.0] * len(actual))
+    summed_brier = sum(
+        (p - (label == outcome)) ** 2
+        for label, row in zip(actual, probabilities, strict=True)
+        for outcome, p in zip(classes, row, strict=True)
+        if not binary or outcome == "CT"
+    )
+    assert report["test"]["brier_score"] == pytest.approx(summed_brier / len(actual))
+    for name, expected in manifest["assets"].items():
+        assert sha256((output / name).read_bytes()).hexdigest() == expected
