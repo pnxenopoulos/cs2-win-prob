@@ -173,14 +173,15 @@ def test_versioned_model_requires_the_released_snapshot_data(
 
 
 @pytest.mark.parametrize(
-    ("model_name", "target"),
+    ("model_name", "version", "target"),
     [
-        ("catboost-round-win", "round_winner"),
-        ("catboost-round-end", "round_end_reason"),
+        ("catboost-round-win", "2.0.0", "round_winner"),
+        ("catboost-round-win", "3.0.0", "round_winner"),
+        ("catboost-round-end", "3.0.0", "round_end_reason"),
     ],
 )
 def test_catboost_release_scores_only_held_out_demos(
-    tmp_path: Path, model_name: str, target: str
+    tmp_path: Path, model_name: str, version: str, target: str
 ) -> None:
     import json
 
@@ -206,7 +207,7 @@ def test_catboost_release_scores_only_held_out_demos(
     tag = "data/tabular/v1.0.0"
     write_manifest(path.with_name(DATASET_MANIFEST), dataset_manifest(path, tag))
     output = tmp_path / "model"
-    model_tag = f"model/{model_name}/v1.0.0"
+    model_tag = f"model/{model_name}/v{version}"
     report = fit_catboost_release(path, output, dataset_tag=tag, model_tag=model_tag)
     manifest = json.loads((output / "model-manifest.json").read_text())
     assert report["tree_count"] == 256
@@ -228,6 +229,34 @@ def test_catboost_release_scores_only_held_out_demos(
     binary = target == "round_winner"
     classes = ["T", "CT"] if binary else sorted(ROUND_END_REASONS)
     assert list(model.classes_) == spec["classes"] == classes
+    params = report["parameters"]
+    if binary and version == "3.0.0":
+        signs = params["monotone_constraints"]
+        assert signs["ct_defuse_kits"] == 1
+        for side, direction in (("ct", 1), ("t", -1)):
+            assert signs[f"{side}_dead"] == -direction
+            for field in (
+                "live_hp",
+                "health_75_100",
+                "armor_75_100",
+                "helmets",
+                "fire_grenades",
+                "smoke_grenades",
+                "he_grenades",
+                "flashbangs",
+                "equipment_value",
+                "rifles",
+                "smgs",
+                "awps",
+            ):
+                assert signs[f"{side}_{field}"] == direction
+            for stat in ("health", "armor"):
+                for band in ("0_24", "25_49", "50_74"):
+                    assert f"{side}_{stat}_{band}" in params["ignored_features"]
+        assert model.feature_names_ == spec["input_columns"]
+    else:
+        assert "monotone_constraints" not in params
+        assert "ignored_features" not in params
     if binary:
         assert spec["positive_class"] == "CT"
     else:

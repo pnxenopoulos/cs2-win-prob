@@ -213,6 +213,31 @@ by `ApplyCatboostModelMulti` in the recorded class order. For round-win, use
 apply sigmoid to the binary logit and use the schema's `uncontested_defuse`
 estimate for qualifying live states.
 
+### Monotonic round-win predictions in v3.0.0
+
+This command fits the binary model on the v2 dataset with its original demo split.
+
+```sh
+uv run --locked --group catboost cs-win-prob-fit-catboost \
+  artifacts/data/tabular/v2.0.0/cs2-round-states.parquet \
+  --dataset-tag data/tabular/v2.0.0 --model-tag model/catboost-round-win/v3.0.0 \
+  --training-commit "$(git rev-parse HEAD)"
+```
+
+The v3 trees constrain a side's win probability to stay level or rise as it gains
+a kit (CT), carried grenades, equipment value, helmets, rifles, SMGs, AWPs or
+live HP, with other inputs fixed. More deaths on that side can only lower or
+preserve its probability. The weapon counts describe adding an item to an empty
+slot. Swapping weapons changes two counts and may favor either loadout.
+
+The input columns match v2. For health and armor bands the trees use the count of
+players at 75–100. They skip the three lower bands because healing or adding armor
+moves a player between them. Total live HP captures finer health changes. Within a
+fixed live round and defuse state, healing or equipping one side can therefore
+leave its prediction flat. The empirical estimate for an uncontested defuse still
+applies to qualifying snapshots. The fitted constraints and ignored columns are
+listed in `metrics.json` under `parameters`.
+
 To reproduce the five-class Kumo v1 baseline on its original snapshots:
 
 ```sh

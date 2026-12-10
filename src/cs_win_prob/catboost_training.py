@@ -179,6 +179,40 @@ def fit_catboost_release(
         verbose=False,
         allow_writing_files=False,
     )
+    if binary and int(str(manifest["version"]).split(".")[0]) >= 3:
+        # The positive class is CT. Adding a resource can also raise its side's
+        # equipment value, so both inputs need the same direction.
+        signs = {"ct_defuse_kits": 1}
+        for side, direction in (("ct", 1), ("t", -1)):
+            signs[f"{side}_dead"] = -direction
+            for field in (
+                "live_hp",
+                "health_75_100",
+                "armor_75_100",
+                "helmets",
+                "fire_grenades",
+                "smoke_grenades",
+                "he_grenades",
+                "flashbangs",
+                "equipment_value",
+                "rifles",
+                "smgs",
+                "awps",
+            ):
+                signs[f"{side}_{field}"] = direction
+        # Healing a player moves them out of one band and into another.
+        # Only the top band's count is nondecreasing with individual HP or armor.
+        model.set_params(
+            monotone_constraints={
+                name: signs[name] for name in inputs.columns if name in signs
+            },
+            ignored_features=[
+                f"{side}_{stat}_{band}"
+                for side in ("ct", "t")
+                for stat in ("health", "armor")
+                for band in ("0_24", "25_49", "50_74")
+            ],
+        )
     model.fit(
         Pool(
             inputs.to_numpy(),
