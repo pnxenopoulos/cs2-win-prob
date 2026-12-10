@@ -3,7 +3,7 @@
 import json
 from bisect import bisect_left
 from collections.abc import Collection
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 from itertools import chain
 from pathlib import Path
 from random import Random
@@ -98,6 +98,16 @@ _EXTRA_FEATURE_SCHEMA = {
     "ct_distance_to_bomb": pl.Float64,
     "t_distance_to_bomb": pl.Float64,
 }
+POSTPLANT_FEATURES = (
+    "bomb_seconds_left",
+    "defuse_seconds_left",
+    "active_defuse_margin",
+    "active_defuse_duration",
+    "nearest_ct_closing_speed",
+    "fastest_defuser_closing_speed",
+    "new_defuse_margin",
+    "defuse_eta_uses_nav",
+)
 FEATURE_COLUMNS = (*BASE_FEATURE_COLUMNS, *_EXTRA_FEATURE_SCHEMA)
 ROUND_END_REASONS = frozenset(_END_REASONS.values())
 _COMPETITIVE_SIDE = pl.col("side").is_in(list(_SIDES.values()))
@@ -107,8 +117,17 @@ def available_feature_columns(columns: Collection[str]) -> tuple[str, ...]:
     """Return the known feature columns in model order, including the required base schema."""
     return (
         *BASE_FEATURE_COLUMNS,
-        *(name for name in _EXTRA_FEATURE_SCHEMA if name in columns),
+        *(
+            name
+            for name in (*_EXTRA_FEATURE_SCHEMA, *POSTPLANT_FEATURES)
+            if name in columns
+        ),
     )
+
+
+def demo_seed(seed: int, digest: str) -> int:
+    """Derive a stable per-recording sample stream from its content hash."""
+    return int.from_bytes(sha256(f"{seed}:{digest}".encode("ascii")).digest(), "big")
 
 
 def sha256_file(path: Path) -> str:
@@ -126,6 +145,29 @@ def _playable_rounds(rounds: pl.DataFrame) -> pl.DataFrame:
         pl.col("winner").is_in(list(_WINNERS)),
         pl.col("reason_name").is_in(list(_END_REASONS)),
     ).sort("freeze_end_tick")
+
+
+def live_rounds(demo: Demo) -> pl.DataFrame:
+    """Use the first recorded decision, even if the game-rules update arrived later."""
+    rounds = _playable_rounds(demo.rounds)
+    events = demo.events
+    cutoffs = {
+        reason: sorted(events[name]["tick"]) if name in events.names else []
+        for reason, name in (
+            ("bomb_defused", "bomb_defused"),
+            ("target_bombed", "bomb_exploded"),
+        )
+    }
+    ends = []
+    for start, end, reason in rounds.select(
+        "freeze_end_tick", "end_tick", "reason_name"
+    ).iter_rows():
+        times = cutoffs.get(reason, [])
+        i = bisect_left(times, start)
+        ends.append(min(end, times[i]) if i < len(times) else end)
+    return rounds.with_columns(
+        pl.Series("end_tick", ends, dtype=rounds.schema["end_tick"])
+    ).filter(pl.col("freeze_end_tick") < pl.col("end_tick"))
 
 
 def _map_name(demo: Demo, training_maps: Collection[str]) -> str:
@@ -194,7 +236,7 @@ def _aggregate_samples(
 def _prepare_recording(
     demo: Demo, map_name: str, ticks_per_round: int, rng: Random, *, include_tick: bool
 ) -> pl.DataFrame:
-    rounds = _playable_rounds(demo.rounds).select(
+    rounds = live_rounds(demo).select(
         "freeze_end_tick", "end_tick", "winner", "reason_name"
     )
     output_columns = (*FEATURE_COLUMNS, "round_winner", "round_end_reason")
@@ -209,7 +251,7 @@ def _prepare_recording(
         return pl.DataFrame(schema=schema).select(output_columns)
 
     picks = [
-        rng.sample(range(start, end + 1), min(ticks_per_round, end - start + 1))
+        rng.sample(range(start, end), min(ticks_per_round, end - start))
         for start, end in rounds.select("freeze_end_tick", "end_tick").iter_rows()
     ]
     requested = list(chain.from_iterable(picks))
@@ -229,8 +271,8 @@ def _prepare_recording(
         ticks = observed.intersection(sampled)
         if len(ticks) < len(sampled):
             # Some recordings omit exact ticks. Fill the gap from recorded states in the round.
-            window = demo.snapshots(start_tick=start, end_tick=end).filter(
-                _COMPETITIVE_SIDE
+            window = demo.snapshots(start_tick=start, end_tick=end - 1).filter(
+                _COMPETITIVE_SIDE, pl.col("tick").is_between(start, end - 1)
             )
             candidates = sorted(set(window["tick"]) - ticks)
             additional = rng.sample(
@@ -239,7 +281,7 @@ def _prepare_recording(
             frames.append(window.filter(pl.col("tick").is_in(additional)))
             ticks.update(additional)
 
-        plant = _round_plant(plant_ticks, start, end)
+        plant = _round_plant(plant_ticks, start, end - 1)
         for tick in sorted(ticks):
             phase, elapsed = _phase(tick, start, plant, tick_rate)
             rows.append(
@@ -265,10 +307,11 @@ def prepare_demo(
     seed: int | None = None,
     training_maps: Collection[str] = DEFAULT_TRAINING_MAPS,
     include_tick: bool = False,
+    demo_sha256: str | None = None,
 ) -> pl.DataFrame:
     """Return one labeled row per sampled game state, in recording order.
 
-    Sample distinct ticks from freeze end through the round decision, inclusive.
+    Sample distinct ticks from freeze end up to the round decision, exclusive.
     Rounds without a playable interval or a supported outcome are skipped. Short
     or sparse rounds contribute up to the number of available snapshots.
     """
@@ -276,15 +319,25 @@ def prepare_demo(
         raise ValueError("ticks_per_round must be at least 1")
 
     map_name = _map_name(demo, training_maps)
-    rng = Random(seed)
-    return pl.concat(
-        [
+    recordings = demo.parts
+    if demo_sha256 is not None and len(recordings) != 1:
+        raise ValueError("a precomputed SHA-256 applies to one recording")
+    frames = []
+    for part in recordings:
+        stream_seed = None
+        if seed is not None:
+            digest = demo_sha256 or sha256_file(Path(part.path))
+            stream_seed = demo_seed(seed, digest)
+        frames.append(
             _prepare_recording(
-                part, map_name, ticks_per_round, rng, include_tick=include_tick
+                part,
+                map_name,
+                ticks_per_round,
+                Random(stream_seed),
+                include_tick=include_tick,
             )
-            for part in demo.parts
-        ]
-    )
+        )
+    return pl.concat(frames)
 
 
 def prepare_round_timeline(
@@ -296,8 +349,14 @@ def prepare_round_timeline(
     """Sample the first rounds of one recording each second and at kills and plants."""
     if rounds < 1:
         raise ValueError("rounds must be at least 1")
-    selected = _playable_rounds(demo.rounds.sort("round_num").head(rounds)).select(
-        "round_num", "freeze_end_tick", "end_tick", "winner"
+    selected = (
+        live_rounds(demo)
+        .filter(
+            pl.col("round_num").is_in(
+                demo.rounds.sort("round_num").head(rounds)["round_num"].to_list()
+            )
+        )
+        .select("round_num", "freeze_end_tick", "end_tick", "winner")
     )
     if selected.is_empty():
         raise ValueError("no playable rounds to plot")
@@ -310,11 +369,10 @@ def prepare_round_timeline(
 
     rows = []
     for number, start, end, winner in selected.iter_rows():
-        plant = _round_plant(plant_ticks, start, end)
+        plant = _round_plant(plant_ticks, start, end - 1)
         plant_seconds = (plant - start) / tick_rate if plant is not None else None
-        ticks = set(range(start, end + 1, step))
-        ticks.update(kills[bisect_left(kills, start) : bisect_left(kills, end + 1)])
-        ticks.add(end)
+        ticks = set(range(start, end, step))
+        ticks.update(kills[bisect_left(kills, start) : bisect_left(kills, end)])
         if plant is not None:
             ticks.add(plant)
         for tick in sorted(ticks):

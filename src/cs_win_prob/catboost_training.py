@@ -8,6 +8,7 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import polars as pl
 from catboost import CatBoostClassifier, Pool
 
@@ -40,6 +41,80 @@ def numeric_inputs(
     return states.select(inputs)
 
 
+def uncontested_defuse() -> pl.Expr:
+    return (
+        (pl.col("phase") == "bomb_planted")
+        & (pl.col("t_dead") >= 5)
+        & (pl.col("t_live_hp") == 0)
+        & (pl.col("ct_live_hp") > 0)
+        & pl.col("defuse_in_progress")
+        & (pl.col("active_defuse_duration") > 0)
+        & (pl.col("active_defuse_margin") > 0)
+        & (pl.col("bomb_seconds_left") > 0)
+    ).fill_null(False)
+
+
+def fit_uncontested_defuse(dataset: pl.LazyFrame) -> dict | None:
+    """Count eligible training rounds once regardless of length or targeted sampling."""
+    outcomes = (
+        dataset.filter(
+            (pl.col("split") == "train")
+            & pl.col("natural")
+            & (pl.col("tick") < pl.col("decision_tick"))
+            & uncontested_defuse()
+        )
+        .select("demo_sha256", "round_num", WINNER_TARGET)
+        .unique()
+        .collect()
+    )
+    if outcomes.is_empty():
+        return None
+    wins = (outcomes[WINNER_TARGET] == "CT").sum()
+    return {
+        "rounds": outcomes.height,
+        "ct_wins": wins,
+        "ct_probability": (wins + 1) / (outcomes.height + 2),
+    }
+
+
+def ct_estimates(raw, rows: pl.DataFrame, estimate: dict | None):
+    if estimate is None:
+        return raw
+    return np.where(
+        rows.select(uncontested_defuse()).to_series().to_numpy(),
+        estimate["ct_probability"],
+        raw,
+    )
+
+
+def predict_catboost_release(rows: pl.DataFrame, model_dir: Path):
+    """Score live snapshots in the release's feature and class order."""
+    if "decision" in rows.columns and rows["decision"].any():
+        raise ValueError(
+            "win probabilities require live ticks before the round decision"
+        )
+    if (
+        "decision_tick" in rows.columns
+        and rows.filter(
+            pl.col("decision_tick").is_null()
+            | (pl.col("tick") >= pl.col("decision_tick"))
+        ).height
+    ):
+        raise ValueError(
+            "win probabilities require live ticks before the round decision"
+        )
+    schema = json.loads((model_dir / "features.json").read_text())
+    model = CatBoostClassifier().load_model(model_dir / "model.cbm")
+    x = numeric_inputs(rows, tuple(schema["features"]), schema["categories"])
+    if list(model.classes_) != ["T", "CT"] or x.columns != model.feature_names_:
+        raise ValueError("CatBoost input schema or class order mismatch")
+    return ct_estimates(
+        model.predict_proba(x.to_numpy(), thread_count=4)[:, 1],
+        rows,
+        schema.get("uncontested_defuse"),
+    )
+
+
 def fit_catboost_release(
     dataset_path: Path,
     output_dir: Path,
@@ -63,7 +138,24 @@ def fit_catboost_release(
     binary = target == WINNER_TARGET
     if binary:
         dataset = with_round_winner(dataset)
-    features = available_feature_columns(dataset.collect_schema().names())
+    names = dataset.collect_schema().names()
+    estimate = None
+    if "decision_tick" in names:
+        if (
+            dataset.filter(
+                pl.col("decision_tick").is_null()
+                | (pl.col("tick") >= pl.col("decision_tick"))
+            )
+            .limit(1)
+            .collect()
+            .height
+        ):
+            raise ValueError(
+                "release data contains a terminal or unbounded observation"
+            )
+        if binary and {"natural", "active_defuse_margin"}.issubset(names):
+            estimate = fit_uncontested_defuse(dataset)
+    features = available_feature_columns(names)
     train = (
         dataset.filter(pl.col("split") == "train").select(*features, target).collect()
     )
@@ -97,9 +189,11 @@ def fit_catboost_release(
 
     def predict(batch: pl.DataFrame) -> pl.DataFrame:
         matrix = numeric_inputs(batch, features, categories).to_numpy()
-        return pl.DataFrame(
-            model.predict_proba(matrix, thread_count=1), schema=classes, orient="row"
-        )
+        probabilities = model.predict_proba(matrix, thread_count=1)
+        if estimate is not None:
+            ct = ct_estimates(probabilities[:, 1], batch, estimate)
+            probabilities = np.column_stack((1 - ct, ct))
+        return pl.DataFrame(probabilities, schema=classes, orient="row")
 
     test = dataset.filter(pl.col("split") == "test")
     scores = evaluate_probabilities(predict, test, features, target)
@@ -110,6 +204,7 @@ def fit_catboost_release(
     split = provenance["split"]
     report = {
         "model": "CatBoost",
+        **({"uncontested_defuse": estimate} if estimate is not None else {}),
         "catboost_version": version("catboost"),
         "dataset_sha256": provenance["sha256"],
         "test_snapshot_keys_sha256": split["test_snapshot_keys_sha256"],
@@ -130,6 +225,7 @@ def fit_catboost_release(
             staged / "features.json",
             {
                 "features": list(features),
+                **({"uncontested_defuse": estimate} if estimate is not None else {}),
                 "categories": categories,
                 "numeric_missing_value": -1,
                 "unknown_or_null_category": "all zeros",

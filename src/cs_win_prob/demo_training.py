@@ -115,6 +115,7 @@ def _prepare_archive(
                     Demo(path),
                     ticks_per_round=ticks_per_round,
                     seed=seed,
+                    demo_sha256=digest,
                     include_tick=True,
                 )
             except Exception as error:

@@ -30,11 +30,11 @@ def main() -> None:
     if args.demo.resolve() == args.output.resolve():
         parser.error("the output must be a different file from the input demo")
 
+    digest = sha256_file(args.demo)
     prepare_demo(
         Demo(args.demo),
         ticks_per_round=args.ticks_per_round,
         seed=args.seed,
+        demo_sha256=digest,
         include_tick=True,
-    ).write_parquet(
-        args.output, metadata=demo_metadata(args.demo, sha256_file(args.demo))
-    )
+    ).write_parquet(args.output, metadata=demo_metadata(args.demo, digest))

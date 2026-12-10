@@ -7,7 +7,7 @@ uv run cs-win-prob match.dem states.parquet --ticks-per-round 4 --seed 42
 ```
 
 Sampling defaults to four distinct random ticks per round, from freeze end
-through the tick that decides the round, inclusive. Short or sparse rounds
+up to the tick that decides the round, exclusive. Short or sparse rounds
 contribute as many states as are available up to that limit. Rounds without
 an observed playable interval or a supported outcome are skipped.
 
@@ -94,8 +94,7 @@ uv run --group kumo --group plot cs-win-prob-plot-rounds \
   --title 'FURIA vs BetBoom · Mirage'
 ```
 
-The plot scores the first 10 rounds each second and at kills, bomb plants,
-and the round decision. Each panel shows the estimated CT probability and
+The plot scores the first 10 rounds each second and at live kills and bomb plants before the round decision. Each panel shows the estimated CT probability and
 the actual winning side. Use `--predictions` to also save the CT and T
 probabilities at each scored tick as Parquet.
 
@@ -180,48 +179,45 @@ dataset and split. Pass `--target round_winner` to fit the binary CT/T model.
 | `catboost-round-end` | Five probabilities for bomb defusal, bomb explosion, CT elimination, T elimination, and time running out. |
 | `catboost-round-win` | Probability that CT wins the round. |
 
-From the repository root, download the Parquet and its published manifest once.
-An existing copy in `artifacts/data/tabular/v1.0.0/` works too.
+Both v2.0.0 models use `data/tabular/v2.0.0`. Use the prepared release files in
+`artifacts/data/tabular/v2.0.0/`, or download that dataset after publication.
 
 ```sh
-DATA_TAG=data/tabular/v1.0.0
+DATA_TAG=data/tabular/v2.0.0
 DATA_DIR=artifacts/$DATA_TAG
-gh release download "$DATA_TAG" --repo pnxenopoulos/cs2-win-prob \
-  --dir "$DATA_DIR" --pattern cs2-round-states.parquet --pattern dataset-manifest.json
-```
+# To download the published dataset into a fresh directory:
+# gh release download "$DATA_TAG" --repo pnxenopoulos/cs2-win-prob \
+#   --dir "$DATA_DIR" --pattern cs2-round-states.parquet --pattern dataset-manifest.json
 
-Fit both CPU models with the locked CatBoost group and Python 3.14. A separate
-environment keeps the existing Kumo installation available.
-
-```sh
 for name in catboost-round-end catboost-round-win; do
   UV_PROJECT_ENVIRONMENT=artifacts/env-catboost314 \
     uv run --locked --python 3.14 --group catboost cs-win-prob-fit-catboost \
     "$DATA_DIR/cs2-round-states.parquet" --dataset-tag "$DATA_TAG" \
-    --model-tag "model/$name/v1.0.0"
+    --model-tag "model/$name/v2.0.0"
 done
 ```
 
-Both recipes verify the manifest and fit 256 symmetric trees of depth 5 on all
-training demos with seed 42 and learning rate 0.05. Round-end trains directly on
-`round_end_reason` with multiclass log loss. Round-win derives CT/T from that
-column and uses binary log loss. Only training rows determine the one-hot vocabulary.
-The output directory defaults to `artifacts/<model tag>/`. Use `--output-dir`
-with a new directory to repeat a fit. A versioned build from committed code can
-record its revision with `--training-commit "$(git rev-parse HEAD)"`.
+Both recipes verify the manifest and fit 256 symmetric trees of depth 5 on the
+training split with seed 42 and learning rate 0.05. Round-end learns the five
+`round_end_reason` classes. Round-win learns the binary CT/T result and fits
+the uncontested-defuse estimate described below. Only training rows determine
+the one-hot vocabulary. The output directory defaults to `artifacts/<model tag>/`.
+Use `--output-dir` for a repeat fit. For a fit from committed code, pass
+`--training-commit "$(git rev-parse HEAD)"` to record its revision.
 
-The output contains the native `model.cbm`, the standalone C++ scorer
-`model.cpp`, ordered inputs and encoding rules in `features.json`, held-out
-metrics, and a checksummed model manifest. Apply the encoding rules before
-calling either scorer. For round-end, call `ApplyCatboostModelMulti` and apply
-softmax across its five logits in the class order recorded in `features.json`.
-For round-win, apply sigmoid to `ApplyCatboostModel` to obtain the CT probability.
+Each model directory contains `model.cbm`, `model.cpp`, `features.json`,
+`metrics.json` and `model-manifest.json`. Use the column order and encoding
+in `features.json`. For round-end, apply softmax to the five logits returned
+by `ApplyCatboostModelMulti` in the recorded class order. For round-win, use
+`predict_catboost_release` or the viewer export. When consuming the raw trees,
+apply sigmoid to the binary logit and use the schema's `uncontested_defuse`
+estimate for qualifying live states.
 
-To reproduce the five-class Kumo baseline on the same released snapshots:
+To reproduce the five-class Kumo v1 baseline on its original snapshots:
 
 ```sh
 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run --locked --group kumo cs-win-prob-fit-release \
-  "$DATA_DIR/cs2-round-states.parquet" --target round_end_reason --device cpu \
+  artifacts/data/tabular/v1.0.0/cs2-round-states.parquet --target round_end_reason --device cpu \
   --output-dir artifacts/models/kumo-round-end/v1.0.0
 ```
 
@@ -232,18 +228,63 @@ directory such as `artifacts/models/kumo-round-win/v1.0.0`.
 
 ### Publish the CatBoost models on GitHub
 
-Commit the training code, workflow, tests, and lockfile, then push or merge
-that commit to `main`. The data release `data/tabular/v1.0.0` is already
-published. Dispatch the workflow once for each model using that release:
+After committing and pushing the training changes, publish the prepared dataset
+and the two verified model directories from the cs2-win-prob checkout. Set
+`RELEASE_COMMIT` to the pushed revision that contains the release code.
 
 ```sh
-for name in catboost-round-end catboost-round-win; do
-  gh workflow run kumo-release.yml --ref main --repo pnxenopoulos/cs2-win-prob \
-    -f dataset_tag=data/tabular/v1.0.0 -f model_name="$name" -f model_version=1.0.0
+RELEASE_COMMIT=$(git rev-parse HEAD)
+DATA_TAG=data/tabular/v2.0.0
+gh release create "$DATA_TAG" \
+  "artifacts/$DATA_TAG/cs2-round-states.parquet" "artifacts/$DATA_TAG/dataset-manifest.json" \
+  --target "$RELEASE_COMMIT" --title "$DATA_TAG" --notes 'Live CS2 round states split by opponent pairing.'
+
+for name in catboost-round-win catboost-round-end; do
+  tag="model/$name/v2.0.0"
+  gh release create "$tag" "artifacts/$tag/"* \
+    --target "$RELEASE_COMMIT" --title "$tag" --notes "Fit on $DATA_TAG. See metrics.json for held-out results."
 done
 ```
 
-In the GitHub UI, open **Actions → Fit and publish versioned model → Run workflow**
-and use the same inputs. Each successful run creates its model tag on the
-training commit and uploads the scorer, feature schema, metrics, and manifest
-to the corresponding GitHub Release.
+The **Fit and publish versioned model** workflow can also train a fresh release
+from a published dataset. For v2.0.0, select `data/tabular/v2.0.0` and dispatch
+once for each model name. Export the viewer bundle from the round-win assets
+you publish so its model checksum matches the release.
+
+## Retrain the post-plant round-win model
+
+The v2.0.0 binary round-win recipe uses one live tick per second with a random starting offset for each round. The RNG seed combines the run seed with the recording SHA-256. Training also samples defuse transitions and up to four late retreat observations per plant. All metrics use only the regular live ticks. The earliest recorded bomb outcome or game-rules decision closes the live interval. The viewer then names the winner and stops.
+
+Preparation uses Awpy 3.5.0 to match the viewer’s inventory decoding. The native `win_context` exporter from awpygg is shared with the replay viewer. It reads the planted C4's fuse duration, active defuse length and deadlines. Twice per second it measures each living CT's distance change over the preceding two seconds. The fastest fresh defuse estimate pairs each CT's own kit with their route to the planter's recorded position. It assumes 250 units/second and a 64-unit interaction radius. The model also receives the chosen CT's approach speed and a flag indicating whether the route used navigation data. Missing or disconnected nav endpoints use straight-line distance. A missing historical observation stays null. Timer features use the latest observation at or before the scored tick.
+
+Build the matching exporter, then prepare the extracted series recordings and any additional evaluation recordings. Use the viewer’s uncompressed `.nav` files from its pinned map archive (awpy-data build 2000952 for this recipe).
+
+```sh
+cargo build --release --locked --manifest-path ../awpygg/wasm/Cargo.toml --example win_context
+EXTRACTOR=../awpygg/wasm/target/release/examples/win_context
+NAV_DIR=artifacts/postplant-v2/nav
+PREPARED=artifacts/postplant-release/prepared
+RUN=artifacts/postplant-release/run
+mkdir -p "$NAV_DIR"
+unzip -o ../awpygg/wasm/target/awpy-data/2000952/navs.zip '*.nav' -d "$NAV_DIR"
+
+uv run --group catboost python scripts/prepare-round-win.py /path/to/extracted-series /path/to/additional-demos \
+  --extractor "$EXTRACTOR" --nav-dir "$NAV_DIR" --output-dir "$PREPARED"
+uv run --group catboost python scripts/train-series-round-win.py \
+  --prepared "$PREPARED" --reference-data artifacts/data/tabular/v1.0.0/cs2-round-states.parquet \
+  --reference-model artifacts/model/catboost-round-win/v1.0.0 --output "$RUN" --ablate
+uv run --group catboost --group plot python scripts/compare-rounds.py furia-vs-betboom-m2-mirage.dem \
+  --extractor "$EXTRACTOR" --nav-dir "$NAV_DIR" --reference-model artifacts/model/catboost-round-win/v1.0.0 \
+  --candidate-model "$RUN/model" --output "$RUN/mirage" --rounds 1 2 --ticks 5912 13084 13187 \
+  --focus 1 5750 6750 --focus 2 12850 13350
+```
+
+The split keeps all maps, recording parts and rematches of an opponent pair together. It reserves FURIA–BetBoom, opponent pairs absent from the reference training data, and roughly a fifth of the remaining pairs by seeded hash. The reference manifest identifies the original training dataset. The `unseen by both` comparison excludes opponents paired in v1 training and checks demo hashes. The model input whitelist excludes sampling flags, outcomes, future survival, split and identities.
+
+For the local 110-archive corpus, add `--exclude-sha256 fb7a2e13b90057d03110b33fbbab4853d4f7c38d8bf26752437c367bc6d0a649` to preparation. This PARIVISION–BetBoom recording ends inside a demo command.
+
+The run writes a native CatBoost model, browser-export inputs, a checksummed dataset and model manifest, paired held-out predictions and slice metrics. The late-save candidate group uses only live evidence in the final ten fuse seconds. Both teams must be alive, no defuse can be active, the fastest estimated fresh attempt must be too late, and the nearest CT must be stationary or retreating. The approaching and retreating slices use only information available at the tick. Bootstrap intervals resample opponent pairs.
+
+For a live, active defuse with positive fuse margin, all five Ts observed dead, and a living CT, v2.0.0 uses a single empirical CT win probability while those conditions hold. Each qualifying training round contributes once at regular sampling ticks. One pseudocount for each outcome gives `(CT wins + 1) / (rounds + 2)`. The estimate and its counts live in `features.json` alongside the input schema. Use `predict_catboost_release` or the exported browser model for complete inference. The native CatBoost trees alone supply the predictions for other live states.
+
+The release fit reuses the audited sample ticks from the original post-plant experiment. To reproduce that fit using the original prepared directory, pass `--prepared artifacts/postplant-v2/prepared --round-boundaries artifacts/postplant-live-boundaries/round-boundaries.parquet` to the training command. The boundary table records the demo SHA-256, round number, and earliest observed decision. The import drops the old post-round survival label and filters ticks before fitting or scoring.

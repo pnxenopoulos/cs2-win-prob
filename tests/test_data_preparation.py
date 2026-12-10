@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import Mock, call
 
 import polars as pl
@@ -8,8 +9,10 @@ from cs_win_prob.data_preparation import prepare_demo, prepare_round_timeline
 
 def _demo() -> Mock:
     demo = Mock(spec=Demo)
+    demo.path = Path(__file__)
     demo.header = {"map_name": "de_custom"}
     demo.parts = (demo,)
+    demo.events = Mock(names=[])
     demo.tick_rate = 64
     demo.rounds = pl.DataFrame(
         {
@@ -65,13 +68,13 @@ def test_samples_live_round_and_resets_clock_at_completed_plant() -> None:
 
     states = prepare_demo(demo, seed=42)
 
-    assert set(demo.snapshots.call_args.kwargs["ticks"]) == {100, 101, 102, 103}
-    assert states.shape == (4, 48)
-    assert states["map"].to_list() == ["other"] * 4
-    assert states["phase"].to_list() == ["bomb_not_planted"] * 2 + ["bomb_planted"] * 2
-    assert states["time_since_phase_start"].to_list() == [0, 1 / 64, 0, 1 / 64]
-    assert states["round_winner"].to_list() == ["CT"] * 4
-    assert states["round_end_reason"].to_list() == ["bomb_defusal"] * 4
+    assert set(demo.snapshots.call_args.kwargs["ticks"]) == {100, 101, 102}
+    assert states.shape == (3, 48)
+    assert states["map"].to_list() == ["other"] * 3
+    assert states["phase"].to_list() == ["bomb_not_planted"] * 2 + ["bomb_planted"]
+    assert states["time_since_phase_start"].to_list() == [0, 1 / 64, 0]
+    assert states["round_winner"].to_list() == ["CT"] * 3
+    assert states["round_end_reason"].to_list() == ["bomb_defusal"] * 3
     assert (
         states.select(pl.col("^t_health_.*$"), pl.col("^t_armor_.*$")).row(0)
         == (1,) * 8
@@ -92,35 +95,40 @@ def test_samples_live_round_and_resets_clock_at_completed_plant() -> None:
     assert states.select(
         "t_live_hp", "ct_live_hp", "t_flashbangs", "ct_flashbangs"
     ).row(0) == (199, 75, 4, 2)
-    assert states["bombsite"].to_list() == [None, None, "A", "A"]
-    assert states["defuse_in_progress"].to_list() == [False, False, True, True]
-    assert states["ct_distance_to_bomb"].to_list() == [None, None, 13.0, 13.0]
-    assert states["t_distance_to_bomb"].to_list() == [None, None, 5.0, 5.0]
+    assert states["bombsite"].to_list() == [None, None, "A"]
+    assert states["defuse_in_progress"].to_list() == [False, False, True]
+    assert states["ct_distance_to_bomb"].to_list() == [None, None, 13.0]
+    assert states["t_distance_to_bomb"].to_list() == [None, None, 5.0]
     assert prepare_demo(demo, seed=42, include_tick=True)["tick"].to_list() == [
         100,
         101,
         102,
-        103,
     ]
 
 
 def test_replaces_missing_exact_tick_with_a_recorded_tick() -> None:
     demo = _demo()
-    nearby = _players().with_columns(tick=pl.lit(103))
+    nearby = _players().with_columns(tick=pl.lit(102))
     demo.snapshots.side_effect = [nearby, nearby]
 
-    states = prepare_demo(demo, ticks_per_round=1, seed=42, training_maps={"de_custom"})
+    states = prepare_demo(
+        demo,
+        ticks_per_round=1,
+        seed=42,
+        demo_sha256="0000000000000000000000000000000000000000000000000000000000000001",
+        training_maps={"de_custom"},
+    )
 
     assert demo.snapshots.call_args_list == [
         call(ticks=[100]),
-        call(start_tick=100, end_tick=103),
+        call(start_tick=100, end_tick=102),
     ]
     assert states.select(
         "map", "phase", "time_since_phase_start", "ct_awps"
-    ).rows() == [("de_custom", "bomb_planted", 1 / 64, 1)]
+    ).rows() == [("de_custom", "bomb_planted", 0, 1)]
 
 
-def test_timeline_scores_kills_plant_and_round_decision() -> None:
+def test_timeline_scores_only_live_kills_and_plants() -> None:
     demo = _demo()
     demo.rounds = demo.rounds.with_row_index("round_num", offset=1)
     demo.kills = pl.DataFrame({"tick": [99, 101, 104]})
@@ -131,8 +139,31 @@ def test_timeline_scores_kills_plant_and_round_decision() -> None:
 
     states = prepare_round_timeline(demo, rounds=1)
 
-    assert demo.snapshots.call_args == call(ticks=[100, 101, 102, 103])
-    assert states["tick"].to_list() == [100, 101, 102, 103]
-    assert states["round_elapsed_seconds"].to_list() == [0, 1 / 64, 2 / 64, 3 / 64]
-    assert states["plant_seconds"].to_list() == [2 / 64] * 4
-    assert states["time_since_phase_start"].to_list() == [0, 1 / 64, 0, 1 / 64]
+    assert demo.snapshots.call_args == call(ticks=[100, 101, 102])
+    assert states["tick"].to_list() == [100, 101, 102]
+    assert states["round_elapsed_seconds"].to_list() == [0, 1 / 64, 2 / 64]
+    assert states["plant_seconds"].to_list() == [2 / 64] * 3
+    assert states["time_since_phase_start"].to_list() == [0, 1 / 64, 0]
+
+
+def test_earlier_bomb_event_closes_both_sampling_paths() -> None:
+    from unittest.mock import MagicMock
+
+    for reason, event in [
+        ("bomb_defused", "bomb_defused"),
+        ("target_bombed", "bomb_exploded"),
+    ]:
+        demo = _demo()
+        demo.rounds = (
+            demo.rounds.head(1)
+            .with_row_index("round_num", offset=1)
+            .with_columns(pl.lit(reason).alias("reason_name"))
+        )
+        demo.events = MagicMock(names=[event])
+        demo.events.__getitem__.return_value = pl.DataFrame({"tick": [99, 102]})
+        demo.kills = pl.DataFrame({"tick": [101, 102, 103]})
+        demo.snapshots.return_value = pl.concat(
+            [_players().with_columns(tick=pl.lit(t)) for t in range(100, 104)]
+        )
+        assert prepare_round_timeline(demo)["tick"].to_list() == [100, 101]
+        assert prepare_demo(demo, include_tick=True)["tick"].to_list() == [100, 101]

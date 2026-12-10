@@ -40,24 +40,24 @@ wheels = [
 
 [[package]]
 name = "awpy"
-version = "3.1.2"
+version = "3.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "polars" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d7/e7/20a83366bba785bc0b853aadf41a439fc7b91bf3ff54f932a9e15a53c237/awpy-3.1.2.tar.gz", hash = "sha256:051d59ff96f747ed82409a0c2d94d8cd2f1be483e3530cbd85d37e83537c2b9d", size = 1665075, upload-time = "2026-11-09T01:48:13.15Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cd/27/d67804589f74fbe015a0d3407f095486d562413c73cb195250c661acc1c8/awpy-3.5.0.tar.gz", hash = "sha256:4d4cf90a31706a76a443ae3121a619a10cbe792379244627a50142ec9bf5316a", size = 1747325, upload-time = "2026-12-09T00:45:37.641Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1e/54/f677cbab47e9cad23e0f518e836632c895fb5213ec6e3ee9347d87cf2c91/awpy-3.1.2-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:3ae74bc85bc009b439950d65ab2ea395edc858b7d9675451620f9ed8ebfbaa6d", size = 7266228, upload-time = "2026-11-09T01:47:55.536Z" },
-    { url = "https://files.pythonhosted.org/packages/31/b5/66f538b2a045baf750e2aa680cc0c1c9c03b395bc0e9ca10fb172aeffd95/awpy-3.1.2-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:12beb469130f3c0a1e22cc78a6f36e52b551bb286ed56442906001a3c914e8e5", size = 6641204, upload-time = "2026-11-09T01:47:57.39Z" },
-    { url = "https://files.pythonhosted.org/packages/84/8e/b6fd20cde6e359dd7616b1e775e6d972dc8bf156f6af377149205d597ba8/awpy-3.1.2-cp314-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e3f58257986d22c93abf64dcc7e8d0efdf147477cf83e47907d1725e769794ab", size = 6965059, upload-time = "2026-11-09T01:47:59.259Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/36/714f012dccbce7fa91304bd346969cd90ca43b5b42e761a1b5bc18cbb42b/awpy-3.1.2-cp314-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:64e8aa6590afd2adadf2c1540c5e0426060f2cee515a793c4e04de8ef2507e66", size = 7496755, upload-time = "2026-11-09T01:48:00.99Z" },
-    { url = "https://files.pythonhosted.org/packages/73/e2/5fbfddbc15a4ecb16523132153eb564312995300c41a5e280f36d4dabd38/awpy-3.1.2-cp314-abi3-win_amd64.whl", hash = "sha256:7d02acc0edc7c895be4491e4aff26b94734c29eee74f2eb208357b87555616c5", size = 7758539, upload-time = "2026-11-09T01:48:02.727Z" },
-    { url = "https://files.pythonhosted.org/packages/fb/53/599c9a8261b9886cce916f860e73ecb5620e223d01b2e9dc6b440347a54e/awpy-3.1.2-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:462d20694f026019bbc5d823b9dece06e12a1b3df599a2d4b838a61840ec65b7", size = 7268124, upload-time = "2026-11-09T01:48:04.501Z" },
-    { url = "https://files.pythonhosted.org/packages/68/59/6cb51e1b92e19eea3c64e8f20e01a84a6d9930b73709ae5a32a6838f7e19/awpy-3.1.2-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:5233802a43e33e05bd3d2c4f7a8f8b0795aa225330a8f7dc983f4ef3c1451481", size = 6643642, upload-time = "2026-11-09T01:48:06.222Z" },
-    { url = "https://files.pythonhosted.org/packages/d0/17/4b7e9e9ad4c5ca4f81203dbfe8f0e9e1cf4bae1ffbc872bd01e671186bcc/awpy-3.1.2-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:b72d735156af8569c661649e7d069b0e4313900777423cdefa1c0627cc9cb2d8", size = 6968100, upload-time = "2026-11-09T01:48:07.866Z" },
-    { url = "https://files.pythonhosted.org/packages/b1/60/67684680d154df660eda7e06285580e8153d49bb6d35718e9e3129497d2a/awpy-3.1.2-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:a9f0d9689f82c3d5288b2a0a920df7c8f7e247e487dd38cc9090cbeeb7e29f7e", size = 7499142, upload-time = "2026-11-09T01:48:09.462Z" },
-    { url = "https://files.pythonhosted.org/packages/e7/cc/1f716d62e0b4ffc280a798327e818ded6ff24fd4558d20236d7afd74a7fb/awpy-3.1.2-cp314-cp314-win_amd64.whl", hash = "sha256:e165da89909bf1fd0f66635a7929738ce1db7383f283066bb661f020b7066930", size = 7762770, upload-time = "2026-11-09T01:48:11.488Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/fd/fbd75c41aef60da7002034997c9e2add880521749b290c0bc3bb1eb9902b/awpy-3.5.0-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:6e482a5b41dde2ef12e3a9c3e7afbea979842a6170f7350d11f11f233d19b4da", size = 7435398, upload-time = "2026-12-09T00:45:19.015Z" },
+    { url = "https://files.pythonhosted.org/packages/73/c6/97e68c692eb5b4c817871cc55af8b95f23c76d3cda8bcd4f126ca4303a5d/awpy-3.5.0-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:f2938efd5274039c4b62e5107a2ff19451e425c3898515f3f7ad5b58f2e6d133", size = 6799305, upload-time = "2026-12-09T00:45:20.994Z" },
+    { url = "https://files.pythonhosted.org/packages/15/15/a8bd927b77debbea9c7e090de2d101f3ff9b0cfa2a2cf70bcafe8fc36d2d/awpy-3.5.0-cp314-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:2138dfa27ca7e2a1e889d298cb71ce9b94ac24ff95bb5fff08daf0650ecb4dc5", size = 7103183, upload-time = "2026-12-09T00:45:23.043Z" },
+    { url = "https://files.pythonhosted.org/packages/27/1a/10b5cb14ff3311962d7db5b360b0f0e7312ccc779efb58a6e3bc2332742d/awpy-3.5.0-cp314-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:667b42084e61f30e3910b04ea812a9e405c93d94d06f91454655d48a888f6f4c", size = 7645565, upload-time = "2026-12-09T00:45:24.675Z" },
+    { url = "https://files.pythonhosted.org/packages/90/b3/ceb1cc749a8f8eb197db900dfdb59e097d14a2062319e661ae28fa15553a/awpy-3.5.0-cp314-abi3-win_amd64.whl", hash = "sha256:9de96bd41e8dec724b61475086b6a5b3015c3be1e55ab5feacac6bb560c6fd9d", size = 8089111, upload-time = "2026-12-09T00:45:26.316Z" },
+    { url = "https://files.pythonhosted.org/packages/de/b0/9f297da35087a6b0c7f1803a8dbe67b59288225a7abf4d5cad86c69cd9ee/awpy-3.5.0-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:95baf9619e3016a8bafb61bc9c264203873320bdac0bcbf77fd7b49a0b767055", size = 7436691, upload-time = "2026-12-09T00:45:28.274Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/b5/1d18ebd42848cf533bde6a4c6364f9d3d828e9f28807884b62bcb722f259/awpy-3.5.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:947108ccf644cfe87eb85a13c8ed5e5c62e3d0c4026b083fa9bfdfa136d802cf", size = 6802623, upload-time = "2026-12-09T00:45:30.008Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/4f/cf7b3cd6af4a1983baa2bb72b1ac26ea968bf42207ec490633892ef6c0ab/awpy-3.5.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:20d62495c08632378a23d0aa0a11f7a8d9ba152afeb33f0c7826d4e97b46563b", size = 7106689, upload-time = "2026-12-09T00:45:32.01Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/10/a4bee4c704b4cf19de086dbd50efd97f435dce61d558c855241078b5700e/awpy-3.5.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b30af96aca5121634bcf80bc98a255393b9679820cc9fd1fab77b31e7dc6b66b", size = 7646465, upload-time = "2026-12-09T00:45:33.96Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/a0/5eb928784f2622c4b1e5008a735b866c4bf3cb66a9ba6c579d460537d06f/awpy-3.5.0-cp314-cp314-win_amd64.whl", hash = "sha256:9250975cb8e6dd18badcaef1eeab431b3bc33ee0fa2b5073c55b17e40db96507", size = 8090323, upload-time = "2026-12-09T00:45:35.877Z" },
 ]
 
 [[package]]
@@ -184,7 +184,7 @@ plot = [
 
 [package.metadata]
 requires-dist = [
-    { name = "awpy", specifier = ">=3.1.2" },
+    { name = "awpy", specifier = "==3.5.0" },
     { name = "polars", specifier = ">=2,<3" },
 ]
 
