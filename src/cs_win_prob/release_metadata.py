@@ -104,6 +104,7 @@ def model_manifest(
     targets = {
         "kumo-round-end": TARGET,
         "catboost-round-win": WINNER_TARGET,
+        "glm-round-win": WINNER_TARGET,
         "catboost-round-end": TARGET,
     }
     parts = model_tag.split("/")

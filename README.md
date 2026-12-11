@@ -276,6 +276,52 @@ from a published dataset. For v2.0.0, select `data/tabular/v2.0.0` and dispatch
 once for each model name. Export the viewer bundle from the round-win assets
 you publish so its model checksum matches the release.
 
+## Train and compare the pre- and post-plant round-win GLMs
+
+The GLM trainer fits two independent binomial models with `glum`. Each phase has its own intercept
+and coefficients for CT win log-odds. It uses the release's fixed demo split and a ridge penalty of
+0.0002 on standardized inputs. Equipment slopes have the same sign constraints as CatBoost v3.
+The first CT kit and the count of additional kits have separate nonnegative coefficients.
+Bomb timers, site, distance and movement enter only the post-plant fit. Both trainers use the
+same empirical CT estimate during a feasible, uncontested defuse.
+
+```sh
+DATA=artifacts/data/tabular/v2.0.0/cs2-round-states.parquet
+GLM=artifacts/model/glm-round-win/v1.0.0
+uv run --python 3.14 --locked --group glm cs-win-prob-fit-glm "$DATA" \
+  --dataset-tag data/tabular/v2.0.0 --model-tag model/glm-round-win/v1.0.0
+uv run --python 3.14 --locked --group glm --group catboost python scripts/compare-glm.py "$DATA" \
+  --glm "$GLM" --catboost artifacts/model/catboost-round-win/v3.0.0 \
+  --output artifacts/comparisons/glm-round-win-v1.0.0-vs-catboost-v3
+```
+
+`model.json` stores the coefficients in original feature units. Score a batch of live states with
+`predict_glm(rows, model)` from `cs_win_prob.glm_training`, where `model` is the parsed JSON.
+Select the phase, add the intercept and weighted features, and apply the logistic function.
+Category terms such as `map=de_mirage` are indicators. Unknown categories contribute zero.
+Numeric inputs use the phase's exported `impute` value when specified, with zero as the
+default. A `missing:` term, when present, equals one for a null or NaN input.
+
+The post-plant model fills an unavailable nearest-T distance
+(null, nonfinite or negative) with the median measured in its post-plant training rows.
+It uses the roster for `all_ts_eliminated` (at least five Ts dead and zero live T HP).
+The training data had zero live T HP in every row with missing T distance.
+
+For an active defuse with positive time margin, `feasible_defuse_fraction_completed`
+is `1 − defuse_seconds_left / active_defuse_duration`. It requires finite clocks,
+positive remaining defuse time no greater than duration, and more fuse time than
+remaining defuse time. All other states contribute zero to this term. Its coefficient
+is nonnegative. Beginning a contested attempt earns zero progress, and aborting clears it.
+The empirical uncontested-defuse calibration in the file applies after the logistic function.
+
+The comparison verifies both manifests against the dataset, reports log loss, Brier score and
+accuracy overall and by phase, and writes per-demo scores and Mirage loadout predictions.
+Its 95% intervals for the paired log-loss difference resample opponent pairings.
+The Mirage examples use 90 seconds remaining, five M4A1-S rifles against five AK-47s, default
+sidearms, full health, and armor with helmets. The 216-case grid varies kits and the number of
+players on each side carrying an HE, flash, smoke and fire grenade. A separate sweep varies CT
+flashbangs from zero to ten with zero kits and no other utility.
+
 ## Retrain the post-plant round-win model
 
 The v2.0.0 binary round-win recipe uses one live tick per second with a random starting offset for each round. The RNG seed combines the run seed with the recording SHA-256. Training also samples defuse transitions and up to four late retreat observations per plant. All metrics use only the regular live ticks. The earliest recorded bomb outcome or game-rules decision closes the live interval. The viewer then names the winner and stops.
