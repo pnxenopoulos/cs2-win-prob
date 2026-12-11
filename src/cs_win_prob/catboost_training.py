@@ -20,6 +20,14 @@ from cs_win_prob.data_preparation import (
 from cs_win_prob.kumo import DEFAULT_SEED, WINNER_TARGET
 from cs_win_prob.release_metadata import MODEL_MANIFEST, model_manifest, write_manifest
 from cs_win_prob.release_training import evaluate_probabilities, with_round_winner
+from cs_win_prob.round_win import (
+    LOWER_BANDS,
+    ct_estimates,
+    fit_uncontested_defuse,
+    resource_signs,
+    uncontested_defuse,  # noqa: F401 - exported for existing evaluation scripts
+    validate_live_rows,
+)
 
 
 def numeric_inputs(
@@ -41,68 +49,9 @@ def numeric_inputs(
     return states.select(inputs)
 
 
-def uncontested_defuse() -> pl.Expr:
-    return (
-        (pl.col("phase") == "bomb_planted")
-        & (pl.col("t_dead") >= 5)
-        & (pl.col("t_live_hp") == 0)
-        & (pl.col("ct_live_hp") > 0)
-        & pl.col("defuse_in_progress")
-        & (pl.col("active_defuse_duration") > 0)
-        & (pl.col("active_defuse_margin") > 0)
-        & (pl.col("bomb_seconds_left") > 0)
-    ).fill_null(False)
-
-
-def fit_uncontested_defuse(dataset: pl.LazyFrame) -> dict | None:
-    """Count eligible training rounds once regardless of length or targeted sampling."""
-    outcomes = (
-        dataset.filter(
-            (pl.col("split") == "train")
-            & pl.col("natural")
-            & (pl.col("tick") < pl.col("decision_tick"))
-            & uncontested_defuse()
-        )
-        .select("demo_sha256", "round_num", WINNER_TARGET)
-        .unique()
-        .collect()
-    )
-    if outcomes.is_empty():
-        return None
-    wins = (outcomes[WINNER_TARGET] == "CT").sum()
-    return {
-        "rounds": outcomes.height,
-        "ct_wins": wins,
-        "ct_probability": (wins + 1) / (outcomes.height + 2),
-    }
-
-
-def ct_estimates(raw, rows: pl.DataFrame, estimate: dict | None):
-    if estimate is None:
-        return raw
-    return np.where(
-        rows.select(uncontested_defuse()).to_series().to_numpy(),
-        estimate["ct_probability"],
-        raw,
-    )
-
-
 def predict_catboost_release(rows: pl.DataFrame, model_dir: Path):
     """Score live snapshots in the release's feature and class order."""
-    if "decision" in rows.columns and rows["decision"].any():
-        raise ValueError(
-            "win probabilities require live ticks before the round decision"
-        )
-    if (
-        "decision_tick" in rows.columns
-        and rows.filter(
-            pl.col("decision_tick").is_null()
-            | (pl.col("tick") >= pl.col("decision_tick"))
-        ).height
-    ):
-        raise ValueError(
-            "win probabilities require live ticks before the round decision"
-        )
+    validate_live_rows(rows)
     schema = json.loads((model_dir / "features.json").read_text())
     model = CatBoostClassifier().load_model(model_dir / "model.cbm")
     x = numeric_inputs(rows, tuple(schema["features"]), schema["categories"])
@@ -182,36 +131,14 @@ def fit_catboost_release(
     if binary and int(str(manifest["version"]).split(".")[0]) >= 3:
         # The positive class is CT. Adding a resource can also raise its side's
         # equipment value, so both inputs need the same direction.
-        signs = {"ct_defuse_kits": 1}
-        for side, direction in (("ct", 1), ("t", -1)):
-            signs[f"{side}_dead"] = -direction
-            for field in (
-                "live_hp",
-                "health_75_100",
-                "armor_75_100",
-                "helmets",
-                "fire_grenades",
-                "smoke_grenades",
-                "he_grenades",
-                "flashbangs",
-                "equipment_value",
-                "rifles",
-                "smgs",
-                "awps",
-            ):
-                signs[f"{side}_{field}"] = direction
+        signs = resource_signs()
         # Healing a player moves them out of one band and into another.
         # Only the top band's count is nondecreasing with individual HP or armor.
         model.set_params(
             monotone_constraints={
                 name: signs[name] for name in inputs.columns if name in signs
             },
-            ignored_features=[
-                f"{side}_{stat}_{band}"
-                for side in ("ct", "t")
-                for stat in ("health", "armor")
-                for band in ("0_24", "25_49", "50_74")
-            ],
+            ignored_features=list(LOWER_BANDS),
         )
     model.fit(
         Pool(

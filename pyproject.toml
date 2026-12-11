@@ -20,6 +20,7 @@ cs-win-prob-plot-rounds = "cs_win_prob.round_plot:main"
 cs-win-prob-export-dataset = "cs_win_prob.dataset:main"
 cs-win-prob-fit-release = "cs_win_prob.release_training:main"
 cs-win-prob-fit-catboost = "cs_win_prob.catboost_training:main"
+cs-win-prob-fit-glm = "cs_win_prob.glm_training:main"
 cs-win-prob-dataset-manifest = "cs_win_prob.release_metadata:main"
 
 [build-system]
@@ -28,6 +29,7 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 catboost = ["catboost>=1.2.10,<2"]
+glm = ["glum>=3.5,<4"]
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.4",

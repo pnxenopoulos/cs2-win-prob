@@ -16,6 +16,7 @@ on:
           - kumo-round-end
           - catboost-round-win
           - catboost-round-end
+          - glm-round-win
       model_version:
         description: Model version, such as 1.0.0
         required: true
@@ -72,6 +73,8 @@ jobs:
               uv run --locked --no-dev --group kumo cs-win-prob-fit-release "${args[@]}" --device cpu --target round_end_reason ;;
             catboost-round-win|catboost-round-end)
               uv run --locked --no-dev --group catboost cs-win-prob-fit-catboost "${args[@]}" ;;
+            glm-round-win)
+              uv run --locked --no-dev --group glm cs-win-prob-fit-glm "${args[@]}" ;;
             *) exit 1 ;;
           esac
 

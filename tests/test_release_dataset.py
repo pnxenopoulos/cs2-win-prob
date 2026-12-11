@@ -80,6 +80,73 @@ def test_export_preserves_demo_provenance_and_split(tmp_path: Path) -> None:
     assert_frame_equal(first, pl.read_parquet(expanded))
 
 
+def test_glm_release_routes_mixed_phases_and_reloads_coefficients(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    import numpy as np
+
+    pytest.importorskip("glum")
+    from cs_win_prob.glm_training import PHASES, fit_glm_release, predict_glm
+
+    for number in range(5):
+        _write_demo_states(tmp_path, number, include_tick=True)
+    path = tmp_path / "cs2-round-states.parquet"
+    export_dataset(tmp_path, path)
+    pre = pl.read_parquet(path).with_columns(
+        ct_defuse_kits=pl.when(pl.col("tick") == 100).then(2).otherwise(0),
+        ct_flashbangs=pl.when(pl.col("tick") == 100).then(8).otherwise(0),
+        t_distance_to_bomb=pl.lit(None, pl.Float64),
+        map=pl.when(pl.col("split") == "test")
+        .then(pl.lit("held_out_map"))
+        .otherwise(pl.col("map")),
+        bombsite=pl.lit(None, dtype=pl.String),
+    )
+    post = pre.with_columns(
+        phase=pl.lit("bomb_planted"),
+        tick=pl.col("tick") + 1,
+        bombsite=pl.lit("A"),
+        ct_flashbangs=0,
+        ct_defuse_kits=0,
+        t_distance_to_bomb=pl.when(pl.col("split") == "test")
+        .then(9000.0)
+        .when(pl.col("tick") == 200)
+        .then(None)
+        .otherwise(256.0),
+    )
+    rows = pl.concat([pre, post]).sort("demo_sha256", "tick")
+    rows.write_parquet(path)
+    tag = "data/tabular/v2.0.0"
+    write_manifest(path.with_name(DATASET_MANIFEST), dataset_manifest(path, tag))
+    out = tmp_path / "glm"
+    report = fit_glm_release(
+        path, out, dataset_tag=tag, model_tag="model/glm-round-win/v1.0.0"
+    )
+    model = json.loads((out / "model.json").read_text())
+    test = rows.filter(pl.col("split") == "test")
+    planted = model["phases"]["bomb_planted"]
+    assert model["schema_version"] == 2
+    assert planted["impute"] == {"t_distance_to_bomb": 256.0}
+    assert "missing:t_distance_to_bomb" not in planted["coefficients"]
+    ct = predict_glm(test, model)
+    assert report["test"]["rows"] == len(ct) == 4
+    assert set(model["phases"]) == set(PHASES)
+    beta = model["phases"][PHASES[0]]["coefficients"]
+    assert beta["ct_flashbangs"] >= 0 and beta["ct_any_defuse_kit"] >= 0
+    assert "map=held_out_map" not in beta
+    assert ct[0] > ct[2]
+    assert ct[1] == pytest.approx(0.5)
+    np.testing.assert_allclose(predict_glm(test.reverse(), model), ct[::-1])
+    assert report["test"]["brier_score"] == pytest.approx(
+        np.mean((ct - np.array([1, 1, 0, 0])) ** 2)
+    )
+    with pytest.raises(ValueError, match="phase"):
+        predict_glm(test.with_columns(phase=pl.lit("freeze")), model)
+    with pytest.raises(ValueError, match="before the round decision"):
+        predict_glm(test.with_columns(decision_tick=pl.col("tick")), model)
+
+
 @pytest.mark.parametrize("target", ["round_end_reason", "round_winner"])
 def test_release_fit_uses_train_only_and_scores_held_out_demos(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
